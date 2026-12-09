@@ -29,6 +29,7 @@ for images. Uninstall with `./install.sh --uninstall`.
 | `--256` | 256-color palette (auto when truecolor isn't detected) |
 | `--color` | keep colors when piping |
 | `--img-width N` / `--img-height N` | cap image size (cols / rows) |
+| `--debug` | print image fetch/decode errors to stderr |
 
 Output longer than the screen opens in `less -R`. Piped output is plain text.
 Remote images are cached in `~/.cache/micromd`. SVG images and badges (shields.io etc.) show as `[alt]` chips.
