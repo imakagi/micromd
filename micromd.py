@@ -168,9 +168,10 @@ EMOJI = {
 }
 
 BADGE_RE = re.compile(
-    r"shields\.io|badgen\.net|badge|\.svg(?:[?#]|$)|travis-ci\.|circleci\.com|codecov\.io|"
-    r"coveralls\.io|github\.com/[^/]+/[^/]+/(?:actions|workflows)|api\.codacy|snyk\.io|"
-    r"img\.shields|vercel\.app/api|visitor-badge|komarev\.com|readme-stats|capsule-render",
+    r"//(?:img\.)?shields\.io|//badgen\.net|\.svg(?:[?#]|$)|travis-ci\.(?:org|com)/|circleci\.com/.*(?:status|badge)|"
+    r"codecov\.io/.*\.(?:svg)|coveralls\.io/repos/.*badge|github\.com/[^/]+/[^/]+/(?:actions|workflows)/.*badge|"
+    r"api\.codacy\.com/project/badge|snyk\.io/test/.*badge|visitor-badge|komarev\.com/ghpvc|github-readme-stats|"
+    r"/badge[/?.]",
     re.I,
 )
 _BT = re.compile(r"`+")
@@ -703,7 +704,29 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) micromd/" + __version__
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "micromd")
 
 
-def http_get(url, timeout=10, limit=15_000_000):
+DEBUG = bool(os.environ.get("MICROMD_DEBUG"))
+LAST_ERR = {}
+
+
+def _ssl_contexts():
+    import ssl
+    ctxs = [ssl.create_default_context()]
+    try:
+        import certifi
+        ctxs.append(ssl.create_default_context(cafile=certifi.where()))
+    except Exception:
+        pass
+    for f in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+              "/opt/homebrew/etc/ca-certificates/cert.pem", "/usr/local/etc/openssl/cert.pem"):
+        if os.path.exists(f):
+            try:
+                ctxs.append(ssl.create_default_context(cafile=f))
+            except Exception:
+                pass
+    return ctxs
+
+
+def http_get(url, timeout=15, limit=15_000_000):
     key = os.path.join(CACHE, hashlib.sha1(url.encode()).hexdigest())
     try:
         if os.path.exists(key) and time.time() - os.path.getmtime(key) < 7 * 86400:
@@ -711,9 +734,36 @@ def http_get(url, timeout=10, limit=15_000_000):
                 return f.read()
     except OSError:
         pass
+    url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%~-._")
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "image/*,text/*,*/*;q=0.8"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read(limit + 1)
+    data, err = None, None
+    for ctx in _ssl_contexts():  # try verified contexts first
+        for _ in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                    data = r.read(limit + 1)
+                err = None
+                break
+            except Exception as e:
+                err = e
+                if "CERTIFICATE" in str(e).upper() or "SSL" in str(e).upper():
+                    break
+        if data is not None or (err is not None and not ("CERTIFICATE" in str(err).upper() or "SSL" in str(err).upper())):
+            break
+    if data is None and err is not None and ("CERTIFICATE" in str(err).upper() or "SSL" in str(err).upper()):
+        import ssl  # last resort for read-only image bytes: skip verification
+        ctx = ssl._create_unverified_context()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                data = r.read(limit + 1)
+            err = None
+        except Exception as e:
+            err = e
+    if data is None:
+        LAST_ERR[url] = repr(err)
+        if DEBUG:
+            sys.stderr.write("micromd: fetch failed %s: %r\n" % (url, err))
+        raise err or OSError("fetch failed")
     if len(data) > limit:
         return None
     try:
@@ -759,8 +809,10 @@ class Images:
             else:
                 with open(val, "rb") as f:
                     data = f.read()
-        except Exception:
+        except Exception as e:
             data = None
+            if DEBUG:
+                sys.stderr.write("micromd: image %s: %r\n" % (src, e))
         self.data[src] = data
         return data
 
@@ -777,7 +829,9 @@ def render_image(data, max_cols, max_rows):
         im = Image.open(io.BytesIO(data))
         im.load()
         im = im.convert("RGBA")
-    except Exception:
+    except Exception as e:
+        if DEBUG:
+            sys.stderr.write("micromd: cannot decode image (%d bytes): %r\n" % (len(data), e))
         return None
     w, h = im.size
     if w < 1 or h < 1:
@@ -1372,8 +1426,11 @@ def main(argv=None):
     ap.add_argument("--256", dest="c256", action="store_true", help="use 256-color palette instead of truecolor")
     ap.add_argument("--img-width", type=int, default=72, help="max image width in columns (default 72)")
     ap.add_argument("--img-height", type=int, default=22, help="max image height in rows (default 22)")
+    ap.add_argument("--debug", action="store_true", help="print image fetch/decode errors to stderr")
     ap.add_argument("-v", "--version", action="version", version="micromd " + __version__)
     a = ap.parse_args(argv)
+    global DEBUG
+    DEBUG = DEBUG or a.debug
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
