@@ -5,14 +5,14 @@ GitHub-style Markdown in your terminal. Colors, tables, syntax-highlighted code,
 
 ```
 micromd README.md
-micromd https://github.com/user/repo        # fetches the repo README, images included
+micromd https://github.com/imakagi/micromd        # fetches the repo README, images included
 cat notes.md | micromd
 ```
 
 ## Install
 
 ```
-unzip micromd.zip && cd micromd && ./install.sh
+git clone https://github.com/imakagi/micromd.git && cd micromd && ./install.sh
 ```
 
 Installs `micromd` to `~/.local/bin` (or `/usr/local/bin` as root) and sets up Pillow in a private venv
